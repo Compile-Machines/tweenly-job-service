@@ -267,4 +267,44 @@ class QuotaServiceTest {
                 HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "20 s long");
         verify(jobs, never()).save(any());
     }
+
+    private void apiUsedMs(long ms) {
+        when(jobs.sumApiDurationMsByOwnerSince(eq("u:4"), any(), eq(JobStatus.FAILED))).thenReturn(ms);
+        when(jobs.oldestApiByOwnerSince(eq("u:4"), any(), eq(JobStatus.FAILED))).thenReturn(ms > 0 ? Instant.now().minusSeconds(3600) : null);
+    }
+
+    @Test
+    void theApiIsOnlyForPro() {
+        account(4, null);
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, true), HttpStatus.FORBIDDEN, QuotaService.PRO_REQUIRED, "part of Pro");
+        account(4, Instant.now().plusSeconds(3600));
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, true)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void theApiHasItsOwnLimitInsideTheDailyOne() {
+        account(4, Instant.now().plusSeconds(3600));
+        apiUsedMs(280_000);
+        ownerUsedMs("u:4", 280_000);
+        assertThatCode(() -> quota.checkVideo("u:4", null, 20_000, true)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkVideo("u:4", null, 21_000, true), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "20 s left");
+        assertThatCode(() -> quota.checkVideo("u:4", null, 21_000, false)).doesNotThrowAnyException(); // the website is not affected
+        assertThat(quota.usage("u:4", null).getApi()).isEqualTo(new UsageResponse.ApiUsage(true, 300, 280, 20));
+
+        apiUsedMs(300_000);
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, true), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "5 min of API video");
+
+        apiUsedMs(0); // everything was used on the website instead
+        ownerUsedMs("u:4", 1_800_000);
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, true), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "30 min");
+        assertThat(quota.usage("u:4", null).getApi().remainingSeconds()).isZero();
+    }
+
+    @Test
+    void theAdminCanSwitchTheApiOff() {
+        account(4, Instant.now().plusSeconds(3600));
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, true, null, false, 60)));
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, true), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "API is paused");
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
+    }
 }

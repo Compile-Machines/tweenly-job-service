@@ -3,81 +3,89 @@ package com.jianofreo.job.service;
 import com.jianofreo.job.config.AppProperties;
 import com.jianofreo.job.dto.engine.ChunkTask;
 import com.jianofreo.job.dto.engine.EngineResult;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Runs a REAL child process through the same protocol as the Python engine, using a fake
- * app/run_chunk.py whose behaviour is picked by the task's "mode". Skipped if Python isn't on the PATH.
- */
+/** Talks to a small fake engine over real HTTP. What it answers is picked by the task's "mode". */
 class EngineRunnerTest {
 
-    private static final String PYTHON = System.getenv().getOrDefault("TEST_PYTHON", "python");
-
-    private static final String FAKE_ENGINE = """
-            import json, sys, time
-            task = json.load(sys.stdin)
-            mode = task["mode"]
-            if mode == "ok":
-                for n in (1, 2, 3):
-                    print(json.dumps({"event": "progress", "framesDone": n}), flush=True)
-                print("a log line on stderr", file=sys.stderr, flush=True)
-                print(json.dumps({"event": "done", "framesDone": 3, "framesWritten": 7, "outputPath": task["outputPath"]}), flush=True)
-            elif mode == "error":
-                print(json.dumps({"event": "error", "message": "boom"}), flush=True)
-                sys.exit(1)
-            elif mode == "crash":
-                print("this is not json", flush=True)
-                print("Traceback: kaboom", file=sys.stderr, flush=True)
-                sys.exit(7)
-            elif mode == "slow":
-                print(json.dumps({"event": "progress", "framesDone": 1}), flush=True)
-                time.sleep(60)
-            """;
-
-    @TempDir
-    static Path engineDir;
-
+    private final CountDownLatch hungUp = new CountDownLatch(1);
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private HttpServer server;
     private EngineRunner runner;
 
-    @BeforeAll
-    static void writeFakeEngine() throws Exception {
-        assumeTrue(pythonAvailable(), "python not on PATH");
-        Files.createDirectories(engineDir.resolve("app"));
-        Files.writeString(engineDir.resolve("app/__init__.py"), "");
-        Files.writeString(engineDir.resolve("app/run_chunk.py"), FAKE_ENGINE);
-    }
-
-    private static boolean pythonAvailable() {
-        try {
-            return new ProcessBuilder(PYTHON, "--version").start().waitFor(10, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private EngineRunner runner() {
-        AppProperties props = new AppProperties("http://unused", "/data", 2, "http://unused", "k", PYTHON, engineDir.toString(), 1, 0, 30, 1);
-        runner = new EngineRunner(props, JsonMapper.builder().build());
-        return runner;
+    @BeforeEach
+    void start() throws IOException {
+        server = server(0);
+        runner = runner(server.getAddress().getPort(), "key");
     }
 
     @AfterEach
-    void shutdown() {
-        if (runner != null) {
-            runner.shutdown();
+    void stop() {
+        runner.shutdown();
+        server.stop(0);
+        pool.shutdownNow();
+    }
+
+    private HttpServer server(int port) throws IOException {
+        HttpServer created = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+        created.setExecutor(pool);
+        created.createContext("/internal/chunks", this::answer);
+        created.start();
+        return created;
+    }
+
+    private static EngineRunner runner(int port, String key) {
+        return new EngineRunner(new AppProperties("http://unused", "/data", 2, "http://unused", "k",
+                "http://127.0.0.1:" + port, key, 1, 0, 30), JsonMapper.builder().build());
+    }
+
+    private void answer(HttpExchange exchange) throws IOException {
+        String task = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if (!"key".equals(exchange.getRequestHeaders().getFirst("X-Engine-Key"))) {
+            exchange.sendResponseHeaders(401, -1);
+            return;
         }
+        exchange.sendResponseHeaders(200, 0);
+        try (OutputStream out = exchange.getResponseBody()) {
+            if (task.contains("\"ok\"")) {
+                for (int n = 1; n <= 3; n++) line(out, "{\"event\":\"progress\",\"framesDone\":" + n + "}");
+                line(out, "not json");
+                line(out, "{\"event\":\"done\",\"framesDone\":3,\"framesWritten\":7,\"outputPath\":\"/out/chunk_00000.mp4\"}");
+            } else if (task.contains("\"error\"")) {
+                line(out, "{\"event\":\"error\",\"message\":\"boom\"}");
+            } else if (task.contains("\"cut\"")) {
+                line(out, "{\"event\":\"progress\",\"framesDone\":1}");
+            } else {
+                while (true) {
+                    line(out, "{\"event\":\"progress\",\"framesDone\":1}");
+                    Thread.sleep(20);
+                }
+            }
+        } catch (IOException e) {
+            hungUp.countDown();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void line(OutputStream out, String json) throws IOException {
+        out.write((json + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
     }
 
     private static ChunkTask task(String mode) {
@@ -87,43 +95,55 @@ class EngineRunnerTest {
     @Test
     void doneWithProgress() {
         List<Integer> progress = new CopyOnWriteArrayList<>();
-        EngineResult result = runner().run(task("ok"), progress::add);
-        assertThat(result.status()).isEqualTo(EngineResult.Status.DONE);
-        assertThat(result.framesDone()).isEqualTo(3);
-        assertThat(result.outputPath()).isEqualTo("/out/chunk_00000.mp4");
+        EngineResult result = runner.run(task("ok"), progress::add);
+        assertThat(result).isEqualTo(EngineResult.done(3, "/out/chunk_00000.mp4"));
         assertThat(progress).containsExactly(1, 2, 3);
     }
 
     @Test
     void errorEventBecomesFailure() {
-        EngineResult result = runner().run(task("error"), n -> { });
-        assertThat(result.status()).isEqualTo(EngineResult.Status.FAILED);
-        assertThat(result.error()).isEqualTo("boom");
+        assertThat(runner.run(task("error"), n -> { })).isEqualTo(EngineResult.failed("boom"));
     }
 
     @Test
-    void crashReportsExitCodeAndLastStderrLine() {
-        EngineResult result = runner().run(task("crash"), n -> { });
-        assertThat(result.status()).isEqualTo(EngineResult.Status.FAILED);
-        assertThat(result.error()).contains("code 7").contains("kaboom");
+    void anAnswerThatStopsHalfwayIsAFailure() {
+        assertThat(runner.run(task("cut"), n -> { }).error()).contains("lost contact");
     }
 
     @Test
-    void cancelStopsARunningEngine() throws Exception {
-        EngineRunner engine = runner();
+    void aWrongKeyIsAFailure() {
+        EngineRunner wrong = runner(server.getAddress().getPort(), "other");
+        assertThat(wrong.run(task("ok"), n -> { }).error()).contains("401");
+        wrong.shutdown();
+    }
+
+    @Test
+    void cancelHangsUpOnTheEngine() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
-            Future<EngineResult> future = pool.submit(() -> engine.run(task("slow"), n -> started.countDown()));
-            assertThat(started.await(20, TimeUnit.SECONDS)).isTrue();
+        Future<EngineResult> future = pool.submit(() -> runner.run(task("slow"), n -> started.countDown()));
+        assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+        runner.cancelJob(7);
+        assertThat(future.get(5, TimeUnit.SECONDS)).isEqualTo(EngineResult.cancelled());
+        assertThat(hungUp.await(5, TimeUnit.SECONDS)).isTrue();
+    }
 
-            long t0 = System.nanoTime();
-            engine.cancelJob(7);
-            EngineResult result = future.get(15, TimeUnit.SECONDS); // would take 60 s if it weren't killed
-            assertThat(result.status()).isNotEqualTo(EngineResult.Status.DONE);
-            assertThat(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - t0)).isLessThan(10);
-        } finally {
-            pool.shutdownNow();
-        }
+    @Test
+    void waitsForAnEngineThatIsRestarting() throws Exception {
+        int port = server.getAddress().getPort();
+        server.stop(0);
+        Future<EngineResult> future = pool.submit(() -> runner.run(task("ok"), n -> { }));
+        Thread.sleep(1200);
+        assertThat(future.isDone()).isFalse();
+        server = server(port);
+        assertThat(future.get(10, TimeUnit.SECONDS).status()).isEqualTo(EngineResult.Status.DONE);
+    }
+
+    @Test
+    void cancelWorksWhileTheEngineIsDown() throws Exception {
+        server.stop(0);
+        Future<EngineResult> future = pool.submit(() -> runner.run(task("ok"), n -> { }));
+        Thread.sleep(300);
+        runner.cancelJob(7);
+        assertThat(future.get(10, TimeUnit.SECONDS)).isEqualTo(EngineResult.cancelled());
     }
 }

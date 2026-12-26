@@ -12,39 +12,46 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
-import java.io.Writer;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
 /**
- * Runs the Python engine on one chunk: {@code python -m app.run_chunk} as a child process.
+ * Gives the engine (tweenly-engine) one chunk: {@code POST /internal/chunks}.
  *
- *   stdin  gets the chunk task as JSON
- *   stdout gives back one JSON event per line: progress / done / cancelled / error
- *   stderr is copied into this service's log
+ *   request   the chunk task as JSON
+ *   response  one JSON event per line while it works: progress / done / cancelled / error
  *
- * Python only does the math. Everything else (timeouts, cancelling, what a failure means) is decided here in Java.
+ * The engine only does the math. Everything else (timeouts, cancelling, what a failure means) is decided here.
+ * Closing the connection is how a chunk is stopped: the engine then deletes its half-written file.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EngineRunner {
 
-    private static final int STDERR_TAIL_LINES = 20;
+    /** How long to keep trying when nothing answers, so updating the engine doesn't fail the videos in progress. */
+    private static final Duration PATIENCE = Duration.ofSeconds(60);
 
     private final AppProperties props;
     private final ObjectMapper objectMapper;
 
-    /** Engine processes currently running, by job id, so a cancel can find them. */
-    private final Map<Integer, Set<Process>> running = new ConcurrentHashMap<>();
+    private final HttpClient http = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
+
+    /** Chunks at the engine right now, by job id, so a cancel can find them. */
+    private final Map<Integer, Set<Call>> running = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "engine-watchdog");
@@ -52,120 +59,105 @@ public class EngineRunner {
         return thread;
     });
 
-    /** Blocks until the engine exits. onProgress receives "source frames finished" counts. */
+    /** Blocks until the engine is finished. onProgress receives "source frames finished" counts. */
     public EngineResult run(ChunkTask task, IntConsumer onProgress) {
-        Process process;
-        try {
-            process = new ProcessBuilder(props.pythonCommand(), "-m", "app.run_chunk")
-                    .directory(new File(props.engineDir()))
-                    .start();
-        } catch (IOException e) {
-            return EngineResult.failed("could not start the engine: " + e.getMessage());
-        }
-
         int jobId = task.getJobId();
-        running.compute(jobId, (id, processes) -> {
-            Set<Process> set = processes == null ? ConcurrentHashMap.newKeySet() : processes;
-            set.add(process);
+        Call call = new Call();
+        running.compute(jobId, (id, calls) -> {
+            Set<Call> set = calls == null ? ConcurrentHashMap.newKeySet() : calls;
+            set.add(call);
             return set;
         });
-        Deque<String> stderrTail = new ArrayDeque<>();
-        Thread stderrPump = pumpStderr(process, task, stderrTail);
-        AtomicBoolean timedOut = new AtomicBoolean();
-        ScheduledFuture<?> timeout = watchdog.schedule(() -> {
-            timedOut.set(true);
-            stop(process);
-        }, props.chunkTimeoutMinutes(), TimeUnit.MINUTES);
-
-        EngineEvent last = null;
-        int exitCode;
+        ScheduledFuture<?> timeout = watchdog.schedule(() -> call.stop(true), props.chunkTimeoutMinutes(), TimeUnit.MINUTES);
         try {
-            try (Writer stdin = process.outputWriter(StandardCharsets.UTF_8)) {
-                stdin.write(objectMapper.writeValueAsString(task));
-            } catch (IOException e) {
-                // The process died before reading its input; its exit code and stderr tell why.
-                log.warn("engine_stdin_closed job={} chunk={} error={}", jobId, task.getChunkIndex(), e.getMessage());
+            EngineEvent last = read(call, task, onProgress);
+            if (last != null && "done".equals(last.getEvent())) {
+                return EngineResult.done(last.getFramesDone() == null ? 0 : last.getFramesDone(), last.getOutputPath());
             }
-            try (BufferedReader stdout = process.inputReader(StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = stdout.readLine()) != null) {
-                    EngineEvent event = parse(line, task);
-                    if (event == null) {
-                        continue;
-                    }
-                    if ("progress".equals(event.getEvent())) {
-                        if (event.getFramesDone() != null) {
-                            onProgress.accept(event.getFramesDone());
-                        }
-                    } else {
-                        last = event;
-                    }
-                }
+            if (call.stopped) {
+                return stopped(call);
             }
-            exitCode = process.waitFor();
-            stderrPump.join(TimeUnit.SECONDS.toMillis(2));
-        } catch (IOException e) {
-            stop(process);
-            return EngineResult.failed("lost contact with the engine: " + e.getMessage());
+            if (last == null) {
+                return EngineResult.failed("lost contact with the engine");
+            }
+            return "cancelled".equals(last.getEvent()) ? EngineResult.cancelled() : EngineResult.failed(last.getMessage());
+        } catch (IOException | CancellationException e) {
+            return call.stopped ? stopped(call) : EngineResult.failed("lost contact with the engine: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            stop(process);
+            call.stop(false);
             return EngineResult.failed("interrupted");
         } finally {
             timeout.cancel(false);
-            running.computeIfPresent(jobId, (id, processes) -> {
-                processes.remove(process);
-                return processes.isEmpty() ? null : processes; // atomic: no lost registration
+            running.computeIfPresent(jobId, (id, calls) -> {
+                calls.remove(call);
+                return calls.isEmpty() ? null : calls; // atomic: no lost registration
             });
         }
-
-        if (last != null && "done".equals(last.getEvent()) && exitCode == 0) {
-            return EngineResult.done(last.getFramesDone() == null ? 0 : last.getFramesDone(), last.getOutputPath());
-        }
-        if (last != null && "cancelled".equals(last.getEvent())) {
-            return EngineResult.cancelled();
-        }
-        if (timedOut.get()) {
-            return EngineResult.failed("timed out after " + props.chunkTimeoutMinutes() + " min");
-        }
-        if (last != null && "error".equals(last.getEvent())) {
-            return EngineResult.failed(last.getMessage());
-        }
-        String lastLog;
-        synchronized (stderrTail) {
-            lastLog = stderrTail.isEmpty() ? "" : ": " + stderrTail.peekLast();
-        }
-        return EngineResult.failed("engine exited with code " + exitCode + lastLog);
     }
 
-    /** Stops every engine process working on this job (called when the job is cancelled or fails). */
+    private EngineResult stopped(Call call) {
+        return call.timedOut ? EngineResult.failed("timed out after " + props.chunkTimeoutMinutes() + " min") : EngineResult.cancelled();
+    }
+
+    /** Returns the last event that isn't progress, or null when the connection ended without one. */
+    private EngineEvent read(Call call, ChunkTask task, IntConsumer onProgress) throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = connect(call, task);
+        EngineEvent last = null;
+        try (BufferedReader lines = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            if (response.statusCode() != 200) {
+                throw new IOException("it answered " + response.statusCode());
+            }
+            String line;
+            while ((line = lines.readLine()) != null) {
+                EngineEvent event = parse(line, task);
+                if (event == null) {
+                    continue;
+                }
+                if (!"progress".equals(event.getEvent())) {
+                    last = event;
+                } else if (event.getFramesDone() != null) {
+                    onProgress.accept(event.getFramesDone());
+                }
+            }
+        }
+        return last;
+    }
+
+    private HttpResponse<InputStream> connect(Call call, ChunkTask task) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(props.engineUrl() + "/internal/chunks"))
+                .header("Content-Type", "application/json").header("X-Engine-Key", props.engineKey())
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(task))).build();
+        long giveUp = System.nanoTime() + PATIENCE.toNanos();
+        while (true) {
+            CompletableFuture<HttpResponse<InputStream>> answer = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+            call.waitingFor(answer);
+            try {
+                HttpResponse<InputStream> response = answer.get();
+                call.reading(response.body());
+                return response;
+            } catch (ExecutionException e) {
+                boolean down = e.getCause() instanceof ConnectException;
+                if (!down || call.stopped || System.nanoTime() > giveUp) {
+                    throw new IOException(down ? "it is not running" : String.valueOf(e.getCause().getMessage()), e.getCause());
+                }
+                Thread.sleep(1000);
+            }
+        }
+    }
+
+    /** Stops every chunk of this job (called when the job is cancelled or fails). */
     public void cancelJob(int jobId) {
-        Set<Process> processes = running.get(jobId);
-        if (processes != null && !processes.isEmpty()) {
-            log.info("engine_stopping job={} processes={}", jobId, processes.size());
-            processes.forEach(this::stop);
-        }
-    }
-
-    /** SIGTERM first (the engine deletes its half-written file and exits), SIGKILL if it does not. */
-    private void stop(Process process) {
-        if (!process.isAlive()) {
-            return;
-        }
-        process.destroy();
-        watchdog.schedule(() -> forceKill(process), props.stopGraceSeconds(), TimeUnit.SECONDS);
-    }
-
-    private static void forceKill(Process process) {
-        if (process.isAlive()) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly); // ffmpeg children
-            process.destroyForcibly();
+        Set<Call> calls = running.get(jobId);
+        if (calls != null && !calls.isEmpty()) {
+            log.info("engine_stopping job={} chunks={}", jobId, calls.size());
+            calls.forEach(call -> call.stop(false));
         }
     }
 
     @PreDestroy
     public void shutdown() {
-        running.values().forEach(processes -> processes.forEach(EngineRunner::forceKill));
+        running.values().forEach(calls -> calls.forEach(call -> call.stop(false)));
         watchdog.shutdownNow();
     }
 
@@ -173,30 +165,43 @@ public class EngineRunner {
         try {
             return objectMapper.readValue(line, EngineEvent.class);
         } catch (JacksonException e) {
-            log.warn("engine_stdout_not_json job={} chunk={} line={}", task.getJobId(), task.getChunkIndex(), line);
+            log.warn("engine_answer_not_json job={} chunk={} line={}", task.getJobId(), task.getChunkIndex(), line);
             return null;
         }
     }
 
-    private Thread pumpStderr(Process process, ChunkTask task, Deque<String> tail) {
-        Thread thread = new Thread(() -> {
-            try (BufferedReader stderr = process.errorReader(StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = stderr.readLine()) != null) {
-                    log.info("engine job={} chunk={} | {}", task.getJobId(), task.getChunkIndex(), line);
-                    synchronized (tail) {
-                        tail.addLast(line);
-                        if (tail.size() > STDERR_TAIL_LINES) {
-                            tail.removeFirst();
-                        }
-                    }
-                }
+    /** One request to the engine, which another thread can end at any moment. */
+    private static final class Call {
+        private volatile boolean stopped;
+        private volatile boolean timedOut;
+        private CompletableFuture<?> answer;
+        private InputStream body;
+
+        synchronized void waitingFor(CompletableFuture<?> answer) {
+            this.answer = answer;
+            if (stopped) answer.cancel(true);
+        }
+
+        synchronized void reading(InputStream body) {
+            this.body = body;
+            if (stopped) close();
+        }
+
+        synchronized void stop(boolean timeout) {
+            if (stopped) return;
+            timedOut = timeout;
+            stopped = true;
+            if (answer != null) answer.cancel(true);
+            close();
+        }
+
+        private void close() {
+            if (body == null) return;
+            try {
+                body.close();
             } catch (IOException ignored) {
-                // process ended
+                // closed already
             }
-        }, "engine-stderr-" + task.getJobId() + "-" + task.getChunkIndex());
-        thread.setDaemon(true);
-        thread.start();
-        return thread;
+        }
     }
 }

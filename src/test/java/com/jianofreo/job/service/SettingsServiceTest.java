@@ -94,4 +94,15 @@ class SettingsServiceTest {
                 .isInstanceOf(ApiException.class).hasMessageContaining("New accounts are paused");
         verifyNoInteractions(users);
     }
+
+    @Test
+    void theApiSettingsAreKeptWhenTheyAreNotSent() {
+        assertThat(settings.current().apiOn()).isTrue();
+        assertThat(settings.current().apiDailySeconds()).isEqualTo(300);
+        settings.saveSwitches(new SwitchesRequest(true, true, true, null, false, 600));
+        assertThat(log).containsExactly("Turned off the developer API. API seconds a day from 300 to 600");
+        ControlsResponse now = settings.saveSwitches(new SwitchesRequest(true, true, true, null));
+        assertThat(now.apiOn()).isFalse();
+        assertThat(now.apiDailySeconds()).isEqualTo(600);
+    }
 }
