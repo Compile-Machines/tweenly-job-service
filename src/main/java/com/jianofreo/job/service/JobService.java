@@ -175,7 +175,7 @@ public class JobService {
      * A deleted API video loses its files at once, but its row stays until it leaves the 24-hour window: a program
      * could otherwise delete every video right away and never reach the daily limit.
      */
-    public void deleteApiJob(Integer id) {
+    private void deleteApiJob(Integer id) {
         cancelJob(id); // does nothing when it already finished
         Job job = findJob(id);
         mediaClient.deleteMediaQuietly(job.getSourceMediaId());
@@ -199,7 +199,9 @@ public class JobService {
     }
 
     public void deleteJob(Integer id) {
-        delete(findJob(id));
+        Job job = findJob(id);
+        if (job.isApi()) deleteApiJob(id);
+        else delete(job);
     }
 
     private void delete(Job job) {

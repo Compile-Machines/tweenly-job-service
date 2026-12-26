@@ -60,10 +60,4 @@ public class JobController {
     public void deleteJob(@PathVariable Integer id) {
         jobService.deleteJob(id);
     }
-
-    @DeleteMapping("{id}/api")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteApiJob(@PathVariable Integer id) {
-        jobService.deleteApiJob(id);
-    }
 }

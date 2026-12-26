@@ -41,7 +41,7 @@ class ApiJobTest {
     @Test
     void deletingRemovesTheFilesButKeepsCountingForTheDailyLimit() {
         Job job = job(1, JobStatus.COMPLETED);
-        service.deleteApiJob(1);
+        service.deleteJob(1);
         verify(media).deleteMediaQuietly(10);
         verify(media).deleteMediaQuietly(11);
         verify(jobs, never()).deleteById(any());
@@ -52,14 +52,14 @@ class ApiJobTest {
     @Test
     void deletingARunningVideoStopsItFirst() {
         Job job = job(1, JobStatus.PROCESSING);
-        service.deleteApiJob(1);
+        service.deleteJob(1);
         assertThat(job.getStatus()).isEqualTo(JobStatus.CANCELLED);
     }
 
     @Test
     void expiredVideosAreRemovedUnlessTheyAreStillRunning() {
-        when(jobs.findTop200ByExpiresAtBeforeOrderByIdAsc(any(Instant.class)))
-                .thenReturn(List.of(job(1, JobStatus.COMPLETED), job(2, JobStatus.PROCESSING), job(3, JobStatus.FAILED)));
+        List<Job> expired = List.of(job(1, JobStatus.COMPLETED), job(2, JobStatus.PROCESSING), job(3, JobStatus.FAILED));
+        when(jobs.findTop200ByExpiresAtBeforeOrderByIdAsc(any(Instant.class))).thenReturn(expired);
         service.deleteExpiredApiJobs();
         verify(jobs).deleteById(1);
         verify(jobs, never()).deleteById(2);
