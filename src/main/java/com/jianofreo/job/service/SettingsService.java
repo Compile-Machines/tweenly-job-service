@@ -36,6 +36,9 @@ public class SettingsService {
 
     private static final SiteSettings ALL_ON = new SiteSettings(SiteSettings.ID, true, true, true, null);
 
+    /** Low on purpose: programs can use up a limit every day, people rarely do. */
+    static final int DEFAULT_API_DAILY_SECONDS = 300;
+
     private final SiteSettingsRepository siteRepository;
     private final PlanSettingsRepository planRepository;
     private final AdminActionRepository actionRepository;
@@ -52,19 +55,25 @@ public class SettingsService {
                     : new PlanRule(row.isEnabled(), new PlanLimits(row.getDailySeconds(), row.getMaxClipSeconds(),
                             row.getMaxFactor(), row.getMaxActive())));
         }
-        return new ControlsResponse(site.isVideosOn(), site.isSignupsOn(), site.isPaymentsOn(), site.getMessage(), plans);
+        return new ControlsResponse(site.isVideosOn(), site.isSignupsOn(), site.isPaymentsOn(), site.getMessage(), plans,
+                !Boolean.FALSE.equals(site.getApiOn()),
+                site.getApiDailySeconds() == null ? DEFAULT_API_DAILY_SECONDS : site.getApiDailySeconds());
     }
 
     @Transactional
     public ControlsResponse saveSwitches(SwitchesRequest request) {
         ControlsResponse before = current();
         String message = request.message() == null || request.message().isBlank() ? null : request.message().trim();
-        siteRepository.save(new SiteSettings(SiteSettings.ID, request.videosOn(), request.signupsOn(), request.paymentsOn(), message));
+        boolean apiOn = request.apiOn() == null ? before.apiOn() : request.apiOn();
+        int apiDailySeconds = request.apiDailySeconds() == null ? before.apiDailySeconds() : request.apiDailySeconds();
+        siteRepository.save(new SiteSettings(SiteSettings.ID, request.videosOn(), request.signupsOn(), request.paymentsOn(), message, apiOn, apiDailySeconds));
 
         List<String> changes = new ArrayList<>();
         addSwitch(changes, "new videos", before.videosOn(), request.videosOn());
         addSwitch(changes, "sign-ups", before.signupsOn(), request.signupsOn());
         addSwitch(changes, "Pro payments", before.paymentsOn(), request.paymentsOn());
+        addSwitch(changes, "the developer API", before.apiOn(), apiOn);
+        addNumber(changes, "API seconds a day", before.apiDailySeconds(), apiDailySeconds);
         if (!Objects.equals(before.message(), message)) {
             changes.add(message == null ? "Removed the message" : "Changed the message to \"" + message + "\"");
         }

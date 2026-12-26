@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
-/** Internal API. Called by the BFF, and by the interpolation-worker to check that a job is still active before starting a chunk. */
+/** Internal API. Called by the BFF only. */
 @RestController
 @RequestMapping("jobs")
 @RequiredArgsConstructor
@@ -30,8 +30,9 @@ public class JobController {
     @GetMapping
     public List<JobResponse> listJobs(@RequestParam String owner,
                                       @RequestParam(defaultValue = "50") int limit,
-                                      @RequestParam(defaultValue = "false") boolean activeOnly) {
-        return jobService.listJobs(owner, limit, activeOnly);
+                                      @RequestParam(defaultValue = "false") boolean activeOnly,
+                                      @RequestParam(defaultValue = "false") boolean viaApi) {
+        return jobService.listJobs(owner, limit, activeOnly, viaApi);
     }
 
     @PostMapping("claim")
@@ -58,5 +59,11 @@ public class JobController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteJob(@PathVariable Integer id) {
         jobService.deleteJob(id);
+    }
+
+    @DeleteMapping("{id}/api")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteApiJob(@PathVariable Integer id) {
+        jobService.deleteApiJob(id);
     }
 }

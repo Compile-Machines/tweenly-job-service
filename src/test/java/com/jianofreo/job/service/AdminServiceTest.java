@@ -37,7 +37,7 @@ class AdminServiceTest {
     private final SettingsService settings = new SettingsService(mock(SiteSettingsRepository.class),
             mock(PlanSettingsRepository.class), actions, QuotaServiceTest.PLANS);
     private final AdminService admin = new AdminService(users, jobs, mock(ProRequestRepository.class), bans, actions, settings,
-            new AppProperties("http://media", ".", 2, "http://bff", "k", "python", ".", 2, 500, 30, 10));
+            new AppProperties("http://media", ".", 2, "http://bff", "k", "http://engine", "e", 2, 500, 30));
 
     @Test
     void quietDaysAreZerosAndTheLastDayIsToday() {

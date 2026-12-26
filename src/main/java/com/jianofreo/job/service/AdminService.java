@@ -108,7 +108,7 @@ public class AdminService {
             return new AdminJobResponse(job.getId(), job.getFileName(), user == null ? null : user.getEmail(),
                     id == null ? job.getClientKey() : null, bans.containsKey(subject(job)),
                     job.getStatus().name().toLowerCase(Locale.ROOT), job.getProgress(), job.getFactor(), job.getDurationMs(),
-                    job.getErrorMessage(), job.getCreatedAt());
+                    job.getErrorMessage(), job.getCreatedAt(), job.isApi());
         }).toList();
     }
 

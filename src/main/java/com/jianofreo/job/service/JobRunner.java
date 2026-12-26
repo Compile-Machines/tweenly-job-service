@@ -18,11 +18,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Runs the chunks of a job on the engine thread pool. This replaces RabbitMQ and the old worker service:
- * job-service now starts the Python engine itself.
+ * Sends the chunks of a job to the engine, a few at a time.
  *
  *   start(tasks)  puts one task per chunk into the pool. Free threads take them; the rest wait their turn.
- *   cancel(jobId) stops the running engines of that job and makes the waiting chunks skip themselves.
+ *   cancel(jobId) stops the running chunks of that job and makes the waiting chunks skip themselves.
  *
  * What each chunk does:  check the job is still alive -> run the engine -> tell JobProgressService what happened.
  * A chunk that fails is tried once more before the whole job is marked failed.

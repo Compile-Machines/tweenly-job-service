@@ -32,4 +32,10 @@ public class UsageResponse {
     private boolean paymentsOn;
     /** Plans that are switched off, e.g. ["guest"]. */
     private List<String> plansOff;
+    /** The developer API, which is part of Pro. It uses the daily allowance above, and has this lower limit as well. */
+    private ApiUsage api;
+
+    /** @param remainingSeconds what can be sent through the API right now: whichever of the two limits is closer */
+    public record ApiUsage(boolean on, int dailySeconds, long usedSeconds, long remainingSeconds) {
+    }
 }

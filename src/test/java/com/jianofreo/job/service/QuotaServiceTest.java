@@ -74,32 +74,32 @@ class QuotaServiceTest {
     @Test
     void aGuestWithARunningVideoMustWait() {
         when(jobs.countByOwnerIdAndStatusIn(eq("g:abc"), anyCollection())).thenReturn(1L);
-        assertRejected(() -> quota.checkRequest("g:abc", null, 2), HttpStatus.CONFLICT, QuotaService.TOO_MANY_RUNNING, "Sign up");
+        assertRejected(() -> quota.checkRequest("g:abc", null, 2, false), HttpStatus.CONFLICT, QuotaService.TOO_MANY_RUNNING, "Sign up");
     }
 
     @Test
     void aGuestCannotPickAFactorAboveTheirPlan() {
-        assertRejected(() -> quota.checkRequest("g:abc", null, 4), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 4x");
-        assertThatCode(() -> quota.checkRequest("g:abc", null, 2)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkRequest("g:abc", null, 4, false), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 4x");
+        assertThatCode(() -> quota.checkRequest("g:abc", null, 2, false)).doesNotThrowAnyException();
     }
 
     @Test
     void aGuestOverTheDailyAllowanceIsRejectedBeforeUploadWork() {
         ownerUsedMs("g:abc", 30_000);
-        assertRejected(() -> quota.checkRequest("g:abc", null, 2), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "3 min a day");
+        assertRejected(() -> quota.checkRequest("g:abc", null, 2, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "3 min a day");
     }
 
     @Test
     void aClipLongerThanThePlanAllowsIsRejected() {
-        assertRejected(() -> quota.checkVideo("g:abc", null, 12_000), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 10 s");
-        assertThatCode(() -> quota.checkVideo("g:abc", null, 10_000)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkVideo("g:abc", null, 12_000, false), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 10 s");
+        assertThatCode(() -> quota.checkVideo("g:abc", null, 10_000, false)).doesNotThrowAnyException();
     }
 
     @Test
     void aVideoLongerThanWhatIsLeftTodayIsRejected() {
         ownerUsedMs("g:abc", 25_000); // 5 s left
-        assertRejected(() -> quota.checkVideo("g:abc", null, 8_000), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "5 s left");
-        assertThatCode(() -> quota.checkVideo("g:abc", null, 5_000)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkVideo("g:abc", null, 8_000, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "5 s left");
+        assertThatCode(() -> quota.checkVideo("g:abc", null, 5_000, false)).doesNotThrowAnyException();
     }
 
     @Test
@@ -108,7 +108,7 @@ class QuotaServiceTest {
         when(jobs.sumGuestDurationMsByClientSince(eq("ip-hash"), any(), eq(JobStatus.FAILED))).thenReturn(30_000L);
         when(jobs.oldestGuestByClientSince(eq("ip-hash"), any(), eq(JobStatus.FAILED))).thenReturn(Instant.now().minusSeconds(60));
 
-        assertRejected(() -> quota.checkRequest("g:fresh-browser", "ip-hash", 2), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "today");
+        assertRejected(() -> quota.checkRequest("g:fresh-browser", "ip-hash", 2, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "today");
         assertThat(quota.usage("g:fresh-browser", "ip-hash").getRemainingSeconds()).isZero();
     }
 
@@ -117,7 +117,7 @@ class QuotaServiceTest {
         account(4, null);
         ownerUsedMs("u:4", 0);
         when(jobs.sumGuestDurationMsByClientSince(any(), any(), any())).thenReturn(999_000L);
-        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 4)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 4, false)).doesNotThrowAnyException();
         verify(jobs, never()).sumGuestDurationMsByClientSince(any(), any(), any());
     }
 
@@ -125,8 +125,8 @@ class QuotaServiceTest {
     void aPaidProAccountGetsProLimits() {
         account(4, Instant.now().plusSeconds(3600));
         ownerUsedMs("u:4", 600_000); // 10 min used, Pro has 30
-        assertThatCode(() -> quota.checkRequest("u:4", null, 8)).doesNotThrowAnyException();
-        assertThatCode(() -> quota.checkVideo("u:4", null, 120_000)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkRequest("u:4", null, 8, false)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkVideo("u:4", null, 120_000, false)).doesNotThrowAnyException();
 
         UsageResponse usage = quota.usage("u:4", null);
         assertThat(usage.getPlan()).isEqualTo("pro");
@@ -140,14 +140,14 @@ class QuotaServiceTest {
     void aProAccountWhosePaidTimeRanOutFallsBackToFree() {
         account(4, Instant.now().minusSeconds(1));
         assertThat(quota.usage("u:4", null).getPlan()).isEqualTo("free");
-        assertRejected(() -> quota.checkRequest("u:4", null, 8), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "Upgrade to Pro");
+        assertRejected(() -> quota.checkRequest("u:4", null, 8, false), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "Upgrade to Pro");
     }
 
     @Test
     void proIsStillCapped() {
         account(4, Instant.now().plusSeconds(3600));
         ownerUsedMs("u:4", 1_800_000);
-        assertRejected(() -> quota.checkRequest("u:4", null, 2), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "30 min");
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "30 min");
     }
 
     // ---- what the admin changes
@@ -164,8 +164,8 @@ class QuotaServiceTest {
     @Test
     void theAdminsLimitsReplaceTheDefaults() {
         when(planSettings.findAll()).thenReturn(List.of(new PlanSettings("guest", true, 20, 5, 3, 2)));
-        assertThatCode(() -> quota.checkRequest("g:abc", null, 3)).doesNotThrowAnyException();
-        assertRejected(() -> quota.checkVideo("g:abc", null, 6_000), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 5 s");
+        assertThatCode(() -> quota.checkRequest("g:abc", null, 3, false)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkVideo("g:abc", null, 6_000, false), HttpStatus.FORBIDDEN, QuotaService.PLAN_LIMIT, "up to 5 s");
         assertThat(quota.usage("g:abc", null).getRemainingSeconds()).isEqualTo(20);
         assertThat(quota.usage("g:abc", null).getPlans().get("free").dailySeconds()).isEqualTo(180);
     }
@@ -176,12 +176,12 @@ class QuotaServiceTest {
         when(users.findById(4)).thenReturn(Optional.of(user));
         ownerUsedMs("u:4", 200_000);
         user.setDailySeconds(300);
-        assertThatCode(() -> quota.checkRequest("u:4", null, 2)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
         assertThat(quota.usage("u:4", null).getRemainingSeconds()).isEqualTo(100);
         user.setDailySeconds(60);
-        assertRejected(() -> quota.checkRequest("u:4", null, 2), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "1 min of video");
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "1 min of video");
         user.setDailySeconds(0);
-        assertRejected(() -> quota.checkRequest("u:4", null, 2), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "no video time");
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "no video time");
     }
 
     @Test
@@ -189,7 +189,7 @@ class QuotaServiceTest {
         account(4, Instant.now().plusSeconds(3600));
         switches(false, true, "Back at 8 PM");
         for (String owner : List.of("g:abc", "u:4")) {
-            assertRejected(() -> quota.checkRequest(owner, null, 2), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "Back at 8 PM");
+            assertRejected(() -> quota.checkRequest(owner, null, 2, false), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "Back at 8 PM");
             assertThat(quota.usage(owner, null).getBlocked().message()).isEqualTo("Back at 8 PM");
         }
         assertThat(quota.usage("g:abc", null).getPlansOff()).containsExactly("guest", "free", "pro");
@@ -199,8 +199,8 @@ class QuotaServiceTest {
     void turningOffOnePlanLeavesTheOthersOn() {
         account(4, null);
         when(planSettings.findAll()).thenReturn(List.of(new PlanSettings("guest", false, 30, 10, 2, 1)));
-        assertRejected(() -> quota.checkRequest("g:abc", null, 2), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "Sign up free");
-        assertThatCode(() -> quota.checkRequest("u:4", null, 2)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkRequest("g:abc", null, 2, false), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "Sign up free");
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
         assertThat(quota.usage("u:4", null).getBlocked()).isNull();
 
         switches(true, false, null);
@@ -211,33 +211,33 @@ class QuotaServiceTest {
     void nobodyIsSentToAPlanThatIsOffOrNoBetter() {
         account(4, null);
         when(planSettings.findAll()).thenReturn(List.of(new PlanSettings("pro", false, 1800, 180, 8, 5)));
-        assertThatThrownBy(() -> quota.checkRequest("u:4", null, 8)).hasMessage("Your plan goes up to 4x.");
+        assertThatThrownBy(() -> quota.checkRequest("u:4", null, 8, false)).hasMessage("Your plan goes up to 4x.");
         assertThat(quota.usage("u:4", null).isPaymentsOn()).isFalse();
 
         when(planSettings.findAll()).thenReturn(List.of(new PlanSettings("pro", true, 1800, 180, 4, 5)));
-        assertThatThrownBy(() -> quota.checkRequest("u:4", null, 8)).hasMessage("Your plan goes up to 4x.");
+        assertThatThrownBy(() -> quota.checkRequest("u:4", null, 8, false)).hasMessage("Your plan goes up to 4x.");
     }
 
     @Test
     void aBannedAccountCannotUploadOrPayUntilUnbanned() {
         account(4, Instant.now().plusSeconds(3600));
         ban("u:4", "Spam.");
-        assertRejected(() -> quota.checkRequest("u:4", "ip-hash", 2), HttpStatus.FORBIDDEN, QuotaService.BANNED, "Reason: Spam. You can still");
+        assertRejected(() -> quota.checkRequest("u:4", "ip-hash", 2, false), HttpStatus.FORBIDDEN, QuotaService.BANNED, "Reason: Spam. You can still");
         UsageResponse usage = quota.usage("u:4", "ip-hash");
         assertThat(usage.getBlocked().code()).isEqualTo("banned");
         assertThat(usage.isPaymentsOn()).isFalse();
 
         when(bans.findById("u:4")).thenReturn(Optional.empty());
-        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 2)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 2, false)).doesNotThrowAnyException();
     }
 
     @Test
     void aBlockedAddressStopsItsGuestsButNotItsAccounts() {
         account(4, null);
         ban("c:ip-hash", null);
-        assertRejected(() -> quota.checkRequest("g:new-browser", "ip-hash", 2), HttpStatus.FORBIDDEN, QuotaService.BANNED, "Guests on this connection");
-        assertThatCode(() -> quota.checkRequest("g:new-browser", "other", 2)).doesNotThrowAnyException();
-        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 2)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkRequest("g:new-browser", "ip-hash", 2, false), HttpStatus.FORBIDDEN, QuotaService.BANNED, "Guests on this connection");
+        assertThatCode(() -> quota.checkRequest("g:new-browser", "other", 2, false)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkRequest("u:4", "ip-hash", 2, false)).doesNotThrowAnyException();
     }
 
     @Test
@@ -252,7 +252,7 @@ class QuotaServiceTest {
     @Test
     void jobServiceChecksBeforeAndAfterLookingAtTheVideo() {
         MediaClient media = mock(MediaClient.class);
-        AppProperties props = new AppProperties("http://media", "/data", 2, "http://bff", "k", "python", ".", 2, 500, 30, 10);
+        AppProperties props = new AppProperties("http://media", "/data", 2, "http://bff", "k", "http://engine", "e", 2, 500, 30);
         JobService service = new JobService(jobs, mock(JobChunkRepository.class), media,
                 mock(JobEventPublisher.class), mock(JobRunner.class), mock(ProgressTracker.class), quota, props);
 

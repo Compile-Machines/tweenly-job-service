@@ -25,4 +25,14 @@ public class SiteSettings {
     /** Shown to people instead of the standard text when something is off. Null = use the standard text. */
     @Column(length = 300)
     private String message;
+
+    /** The developer API (/v1). Null = never changed: on. */
+    private Boolean apiOn;
+
+    /** Seconds of video a day a Pro account can send through the API. Null = never changed. */
+    private Integer apiDailySeconds;
+
+    public SiteSettings(Integer id, boolean videosOn, boolean signupsOn, boolean paymentsOn, String message) {
+        this(id, videosOn, signupsOn, paymentsOn, message, null, null);
+    }
 }

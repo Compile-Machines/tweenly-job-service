@@ -14,6 +14,7 @@ public class JobEventPublisher {
     private final BffClient bffClient;
 
     public void publishJobChanged(Job job) {
+        if (job.isApi()) return; // not on any screen: programs ask for the status themselves
         bffClient.sendEvent(new JobEvent(job.getId(), job.getStatus().name(), job.getProgress(),
                 job.getCompletedChunks(), job.getTotalChunks(), job.getOwnerId()));
     }

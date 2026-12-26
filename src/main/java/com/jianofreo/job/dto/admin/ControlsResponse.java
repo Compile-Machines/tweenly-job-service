@@ -10,9 +10,11 @@ import java.util.Map;
  *
  * @param message what people read when something is off, or null for the standard text
  * @param plans   by plan key: guest, free, pro
+ * @param apiOn   the developer API, for Pro accounts only
+ * @param apiDailySeconds how much of a Pro account's daily limit can be used through the API
  */
 public record ControlsResponse(boolean videosOn, boolean signupsOn, boolean paymentsOn, String message,
-                               Map<String, PlanRule> plans) {
+                               Map<String, PlanRule> plans, boolean apiOn, int apiDailySeconds) {
 
     public record PlanRule(boolean enabled, PlanLimits limits) {
     }

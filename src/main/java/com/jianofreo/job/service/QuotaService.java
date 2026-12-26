@@ -5,6 +5,7 @@ import com.jianofreo.job.config.PlanProperties.PlanLimits;
 import com.jianofreo.job.dto.admin.ControlsResponse;
 import com.jianofreo.job.dto.job.Blocked;
 import com.jianofreo.job.dto.job.UsageResponse;
+import com.jianofreo.job.dto.job.UsageResponse.ApiUsage;
 import com.jianofreo.job.entity.Ban;
 import com.jianofreo.job.entity.JobStatus;
 import com.jianofreo.job.entity.User;
@@ -50,6 +51,7 @@ public class QuotaService {
     public static final String QUOTA_EXCEEDED = "quota_exceeded";
     public static final String BANNED = "banned";
     public static final String PAUSED = "paused";
+    public static final String PRO_REQUIRED = "pro_required";
 
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
@@ -92,18 +94,21 @@ public class QuotaService {
         for (Plan p : Plan.values()) {
             all.put(p.key(), controls.limits(p));
         }
-        return new UsageResponse(caller.plan().key(), limits, used.seconds(),
-                Math.max(0, limits.dailySeconds() - used.seconds()),
+        long remaining = Math.max(0, limits.dailySeconds() - used.seconds());
+        long apiUsed = caller.plan() == Plan.PRO ? usedByApi(ownerId).seconds() : 0;
+        long apiRemaining = caller.plan() == Plan.PRO ? Math.max(0, Math.min(remaining, controls.apiDailySeconds() - apiUsed)) : 0;
+        return new UsageResponse(caller.plan().key(), limits, used.seconds(), remaining,
                 used.oldest() == null ? null : used.oldest().plus(WINDOW),
                 (int) jobRepository.countByOwnerIdAndStatusIn(ownerId, ACTIVE),
                 caller.user() == null ? null : caller.user().getProUntil(),
                 all, blocked(caller, ownerId, clientKey), controls.signupsOn(),
                 controls.canBuyPro() && !banRepository.existsById(ownerId),
-                Stream.of(Plan.values()).filter(p -> !controls.accepts(p)).map(Plan::key).toList());
+                Stream.of(Plan.values()).filter(p -> !controls.accepts(p)).map(Plan::key).toList(),
+                new ApiUsage(controls.apiOn(), controls.apiDailySeconds(), apiUsed, apiRemaining));
     }
 
     /** Everything that can be decided before looking at the video. Cheap, so it runs first. */
-    public void checkRequest(String ownerId, String clientKey, int factor) {
+    public void checkRequest(String ownerId, String clientKey, int factor, boolean viaApi) {
         Caller caller = caller(ownerId);
         PlanLimits limits = caller.limits();
 
@@ -111,6 +116,7 @@ public class QuotaService {
         if (blocked != null) {
             throw new ApiException(HttpStatus.FORBIDDEN, blocked.code(), blocked.message());
         }
+        if (viaApi) checkApi(caller, ownerId);
         if (jobRepository.countByOwnerIdAndStatusIn(ownerId, ACTIVE) >= limits.maxActive()) {
             String next = upsell(caller, PlanLimits::maxActive, l -> l.maxActive() + " at once");
             throw new ApiException(HttpStatus.CONFLICT, TOO_MANY_RUNNING, (limits.maxActive() == 1
@@ -128,7 +134,7 @@ public class QuotaService {
     }
 
     /** Once media-service knows how long the video is. */
-    public void checkVideo(String ownerId, String clientKey, long durationMs) {
+    public void checkVideo(String ownerId, String clientKey, long durationMs, boolean viaApi) {
         Caller caller = caller(ownerId);
         PlanLimits limits = caller.limits();
         long seconds = toSeconds(durationMs);
@@ -138,6 +144,14 @@ public class QuotaService {
                     "This video is " + formatSeconds(seconds) + " long. Your plan accepts clips up to "
                             + formatSeconds(limits.maxClipSeconds()) + "."
                             + upsell(caller, PlanLimits::maxClipSeconds, l -> "clips up to " + formatSeconds(l.maxClipSeconds())));
+        }
+        if (viaApi) {
+            Used api = usedByApi(ownerId);
+            long left = caller.controls().apiDailySeconds() - api.seconds();
+            if (seconds > left) {
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, QUOTA_EXCEEDED, "This video is " + formatSeconds(seconds)
+                        + " long, but the API has " + formatSeconds(Math.max(0, left)) + " left today.");
+            }
         }
         Used used = used(ownerId, clientKey, caller.plan());
         long remaining = limits.dailySeconds() - used.seconds();
@@ -177,6 +191,27 @@ public class QuotaService {
     }
 
     private record Used(long seconds, Instant oldest) {
+    }
+
+    private void checkApi(Caller caller, String ownerId) {
+        ControlsResponse controls = caller.controls();
+        if (!controls.apiOn()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, PAUSED, controls.say("The API is paused right now. Please try again later."));
+        }
+        if (caller.plan() != Plan.PRO) {
+            throw new ApiException(HttpStatus.FORBIDDEN, PRO_REQUIRED, "The API is part of Pro. You can also run the engine yourself for free.");
+        }
+        Used used = usedByApi(ownerId);
+        if (used.seconds() >= controls.apiDailySeconds()) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, QUOTA_EXCEEDED, controls.apiDailySeconds() == 0 ? "The API has no video time right now."
+                    : "You've used today's " + formatSeconds(controls.apiDailySeconds()) + " of API video. More frees up in " + formatWait(used.oldest()) + ".");
+        }
+    }
+
+    private Used usedByApi(String ownerId) {
+        Instant since = Instant.now().minus(WINDOW);
+        return new Used(toSeconds(jobRepository.sumApiDurationMsByOwnerSince(ownerId, since, JobStatus.FAILED)),
+                jobRepository.oldestApiByOwnerSince(ownerId, since, JobStatus.FAILED));
     }
 
     /** A guest is counted by browser id AND by IP hash; whichever used more wins. */

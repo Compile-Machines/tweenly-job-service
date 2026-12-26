@@ -19,13 +19,24 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
 
     List<Job> findByStatusIn(Collection<JobStatus> statuses);
 
-    List<Job> findByOwnerIdOrderByIdDesc(String ownerId, Pageable pageable);
+    @Query("""
+            select j from Job j where j.ownerId = :owner and coalesce(j.viaApi, false) = :viaApi
+            and j.status in :statuses and j.deletedAt is null order by j.id desc""")
+    List<Job> history(@Param("owner") String owner, @Param("viaApi") boolean viaApi,
+                      @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
 
-    List<Job> findByOwnerIdAndStatusInOrderByIdDesc(String ownerId, Collection<JobStatus> statuses, Pageable pageable);
+    List<Job> findTop200ByExpiresAtBeforeOrderByIdAsc(Instant now);
 
     // Usage over the rolling window: source-video milliseconds of every job that did not fail on our side.
     @Query("select coalesce(sum(j.durationMs), 0) from Job j where j.ownerId = :owner and j.createdAt > :since and j.status <> :excluded")
     long sumDurationMsByOwnerSince(@Param("owner") String owner, @Param("since") Instant since, @Param("excluded") JobStatus excluded);
+
+    /** The part of the above that came through the developer API, which has a daily limit of its own too. */
+    @Query("select coalesce(sum(j.durationMs), 0) from Job j where j.ownerId = :owner and j.viaApi = true and j.createdAt > :since and j.status <> :excluded")
+    long sumApiDurationMsByOwnerSince(@Param("owner") String owner, @Param("since") Instant since, @Param("excluded") JobStatus excluded);
+
+    @Query("select min(j.createdAt) from Job j where j.ownerId = :owner and j.viaApi = true and j.createdAt > :since and j.status <> :excluded")
+    Instant oldestApiByOwnerSince(@Param("owner") String owner, @Param("since") Instant since, @Param("excluded") JobStatus excluded);
 
     @Query("select min(j.createdAt) from Job j where j.ownerId = :owner and j.createdAt > :since and j.status <> :excluded")
     Instant oldestByOwnerSince(@Param("owner") String owner, @Param("since") Instant since, @Param("excluded") JobStatus excluded);

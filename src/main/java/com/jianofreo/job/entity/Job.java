@@ -70,4 +70,17 @@ public class Job {
     /** Hash of the uploader's IP (from the BFF). Guests are rate limited by this too, not only by their browser id. */
     @Column(length = 64)
     private String clientKey;
+
+    /** Made through the developer API instead of the website. Null on jobs from before the API existed. */
+    private Boolean viaApi;
+
+    /** API videos are removed after this. Null = kept until the owner deletes it. */
+    private Instant expiresAt;
+
+    /** The owner deleted this API video. The row stays until expiresAt, so it still counts for the daily limit. */
+    private Instant deletedAt;
+
+    public boolean isApi() {
+        return Boolean.TRUE.equals(viaApi);
+    }
 }

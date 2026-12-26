@@ -43,4 +43,7 @@ public class JobResponse {
 
     private String preprocess;
     private String ownerId;
+    private boolean viaApi;
+    /** When this video is removed. Null = kept. */
+    private Instant expiresAt;
 }

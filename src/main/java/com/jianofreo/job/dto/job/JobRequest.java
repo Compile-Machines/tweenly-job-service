@@ -39,7 +39,10 @@ public class JobRequest {
     @Size(max = 64)
     private String clientKey;
 
+    /** Set by the BFF: sent with an API key instead of from the website. */
+    private boolean viaApi;
+
     public JobRequest(Integer sourceMediaId, Integer factor, String mode, String preprocess, String ownerId) {
-        this(sourceMediaId, factor, mode, preprocess, ownerId, null);
+        this(sourceMediaId, factor, mode, preprocess, ownerId, null, false);
     }
 }
