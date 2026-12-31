@@ -27,9 +27,9 @@ public record ControlsResponse(boolean videosOn, boolean signupsOn, boolean paym
         return videosOn && plans.get(plan.key()).enabled();
     }
 
-    /** Nobody should pay for a plan that is switched off. */
+    /** Nobody should pay for a plan they can't use: off when Pro or all new videos are switched off. */
     public boolean canBuyPro() {
-        return paymentsOn && plans.get(Plan.PRO.key()).enabled();
+        return paymentsOn && accepts(Plan.PRO);
     }
 
     /** The admin's own words when there are any. */
