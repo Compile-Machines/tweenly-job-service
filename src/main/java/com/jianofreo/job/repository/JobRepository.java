@@ -47,6 +47,50 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     @Query("select min(j.createdAt) from Job j where j.clientKey = :key and j.ownerId like 'g:%' and j.createdAt > :since and j.status <> :excluded")
     Instant oldestGuestByClientSince(@Param("key") String key, @Param("since") Instant since, @Param("excluded") JobStatus excluded);
 
+    // Everyone who is not Pro right now, guests and free accounts together. Counted like the daily limits.
+    String NOT_PRO = """
+             from jobs j where j.created_at > :since and j.status <> 'FAILED' and not exists
+            (select 1 from users u where j.owner_id = 'u:' || u.id and u.plan_renews_at > now())""";
+
+    @Query(nativeQuery = true, value = "select coalesce(sum(j.duration_ms), 0)" + NOT_PRO)
+    long sumFreeDurationMsSince(@Param("since") Instant since);
+
+    @Query(nativeQuery = true, value = "select min(j.created_at)" + NOT_PRO)
+    Instant oldestFreeSince(@Param("since") Instant since);
+
+    // ---- storage (StorageCleaner)
+
+    /** Bytes of every video file that is still kept. */
+    @Query("""
+            select coalesce(sum(case when j.sourceRemovedAt is null then coalesce(j.sourceSizeBytes, 0) else 0 end
+            + case when j.outputRemovedAt is null then coalesce(j.outputSizeBytes, 0) else 0 end), 0)
+            from Job j where j.deletedAt is null""")
+    long storedBytes();
+
+    String REMOVABLE = """
+             and j.deleted_at is null and j.status in ('COMPLETED', 'FAILED', 'CANCELLED') and j.finished_at < :before""";
+
+    @Query(nativeQuery = true, value = "select j.* from jobs j where j.source_removed_at is null and j.source_media_id is not null"
+            + REMOVABLE + " order by j.id limit 50")
+    List<Job> oldestSources(@Param("before") Instant before);
+
+    /** Guests first, then free accounts, then Pro. The oldest first within each. */
+    @Query(nativeQuery = true, value = "select j.* from jobs j where j.output_removed_at is null and j.output_media_id is not null"
+            + REMOVABLE + """
+             order by case when j.owner_id like 'g:%' then 0 when exists
+            (select 1 from users u where j.owner_id = 'u:' || u.id and u.plan_renews_at > now()) then 2 else 1 end, j.id limit 50""")
+    List<Job> oldestOutputs(@Param("before") Instant before);
+
+    @Modifying
+    @Transactional
+    @Query("update Job j set j.sourceRemovedAt = :now where j.id = :id")
+    void sourceRemoved(@Param("id") Integer id, @Param("now") Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("update Job j set j.outputRemovedAt = :now where j.id = :id")
+    void outputRemoved(@Param("id") Integer id, @Param("now") Instant now);
+
     // ---- admin dashboard
 
     interface DailyJobs {

@@ -95,6 +95,9 @@ public class QuotaService {
             all.put(p.key(), controls.limits(p));
         }
         long remaining = Math.max(0, limits.dailySeconds() - used.seconds());
+        if (caller.plan() != Plan.PRO) {
+            remaining = Math.min(remaining, Math.max(0, controls.freeDailySeconds() - usedByAllFree()));
+        }
         long apiUsed = caller.plan() == Plan.PRO ? usedByApi(ownerId).seconds() : 0;
         long apiRemaining = caller.plan() == Plan.PRO ? Math.max(0, Math.min(remaining, controls.apiDailySeconds() - apiUsed)) : 0;
         return new UsageResponse(caller.plan().key(), limits, used.seconds(), remaining,
@@ -145,6 +148,14 @@ public class QuotaService {
                             + formatSeconds(limits.maxClipSeconds()) + "."
                             + upsell(caller, PlanLimits::maxClipSeconds, l -> "clips up to " + formatSeconds(l.maxClipSeconds())));
         }
+        if (caller.plan() != Plan.PRO) {
+            long left = caller.controls().freeDailySeconds() - usedByAllFree();
+            if (seconds > left) {
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, QUOTA_EXCEEDED, left <= 0 ? freeUsedUp(caller.controls())
+                        : "This video is " + formatSeconds(seconds) + " long, but only " + formatSeconds(left)
+                        + " of free video time is left for everyone today." + (caller.controls().canBuyPro() ? " Pro has its own." : ""));
+            }
+        }
         if (viaApi) {
             Used api = usedByApi(ownerId);
             long left = caller.controls().apiDailySeconds() - api.seconds();
@@ -182,12 +193,33 @@ public class QuotaService {
         }
         ControlsResponse controls = caller.controls();
         if (controls.accepts(caller.plan())) {
-            return null;
+            if (storageFull(controls)) {
+                return new Blocked(PAUSED, "The storage is full right now. Please try again later.");
+            }
+            return caller.plan() != Plan.PRO && usedByAllFree() >= controls.freeDailySeconds()
+                    ? new Blocked(PAUSED, freeUsedUp(controls)) : null;
         }
         boolean signUp = caller.plan() == Plan.GUEST && controls.signupsOn() && controls.accepts(Plan.FREE);
         return new Blocked(PAUSED, controls.say(!controls.videosOn() ? "New videos are paused right now. Please try again later."
                 : signUp ? "Videos without an account are paused right now. Sign up free to continue."
                 : "New videos are paused for your plan right now. Please try again later."));
+    }
+
+    /** A little above the limit: StorageCleaner gets the chance to make room first. */
+    private boolean storageFull(ControlsResponse controls) {
+        return controls.storageLimitGb() > 0 && jobRepository.storedBytes() > controls.storageLimitBytes() * 1.05;
+    }
+
+    /** What all guests and free accounts together used, so free videos can't use up the whole server. */
+    long usedByAllFree() {
+        return toSeconds(jobRepository.sumFreeDurationMsSince(Instant.now().minus(WINDOW)));
+    }
+
+    private String freeUsedUp(ControlsResponse controls) {
+        Instant oldest = controls.freeDailySeconds() == 0 ? null : jobRepository.oldestFreeSince(Instant.now().minus(WINDOW));
+        return "Free videos are used up for today."
+                + (oldest == null ? "" : " More time frees up in " + formatWait(oldest) + ".")
+                + (controls.canBuyPro() ? " Pro has its own video time." : "");
     }
 
     private record Used(long seconds, Instant oldest) {

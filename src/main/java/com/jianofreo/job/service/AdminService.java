@@ -126,7 +126,9 @@ public class AdminService {
     public MonitorResponse monitor() {
         List<LogEntry> log = actionRepository.findTop100ByOrderByIdDesc().stream()
                 .map(action -> new LogEntry(action.getId(), action.getText(), action.getCreatedAt())).toList();
-        return new MonitorResponse(describe(jobRepository.findTop100ByStatusInOrderByIdDesc(QuotaService.ACTIVE)), topUsage(), disk(), log);
+        return new MonitorResponse(describe(jobRepository.findTop100ByStatusInOrderByIdDesc(QuotaService.ACTIVE)), topUsage(), disk(), log,
+                QuotaService.toSeconds(jobRepository.sumFreeDurationMsSince(Instant.now().minus(QuotaService.WINDOW))),
+                settings.current().freeDailySeconds(), jobRepository.storedBytes(), settings.current().storageLimitBytes());
     }
 
     private List<Usage> topUsage() {

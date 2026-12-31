@@ -1,0 +1,64 @@
+// How job-service gives the engine its work. This file belongs to tweenly-engine; tweenly-job-service has a copy.
+// Never reuse or renumber a field: old and new versions talk to each other during an update.
+//
+// After a change, from the root of this repository:
+//   python -m grpc_tools.protoc -I proto --python_out=app/api proto/engine.proto
+syntax = "proto3";
+
+package tweenly.engine.v1;
+
+option java_multiple_files = true;
+option java_package = "com.jianofreo.tweenly.engine.v1";
+
+service Engine {
+  // Makes the new frames of one chunk. Progress events, then exactly one of: done, cancelled, error.
+  // Cancelling the call stops the chunk and deletes its half-written file.
+  // Needs the metadata "x-engine-key".
+  rpc RunChunk(ChunkTask) returns (stream ChunkEvent);
+}
+
+message ChunkTask {
+  int32 job_id = 1;
+  int32 chunk_index = 2;
+  // Paths on the disk both services share
+  string source_path = 3;
+  int32 start_frame = 4;
+  int32 frame_count = 5;
+  // The last chunk of the video has no next frame to work towards
+  bool last = 6;
+  int32 factor = 7;
+  string mode = 8;
+  // Exact source fps as a fraction, e.g. "30000/1001"
+  string fps = 9;
+  int32 width = 10;
+  int32 height = 11;
+  string output_path = 12;
+  // Comma-separated: denoise, deband, sharpen
+  optional string preprocess = 13;
+}
+
+message ChunkEvent {
+  oneof event {
+    Progress progress = 1;
+    Done done = 2;
+    Cancelled cancelled = 3;
+    Error error = 4;
+  }
+}
+
+message Progress {
+  // Source frames finished
+  int32 frames_done = 1;
+}
+
+message Done {
+  int32 frames_done = 1;
+  int32 frames_written = 2;
+  string output_path = 3;
+}
+
+message Cancelled {}
+
+message Error {
+  string message = 1;
+}

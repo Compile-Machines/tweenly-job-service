@@ -32,7 +32,13 @@ public class SiteSettings {
     /** Seconds of video a day a Pro account can send through the API. Null = never changed. */
     private Integer apiDailySeconds;
 
+    /** Seconds of video a day for all guests and free accounts together. Null = never changed. */
+    private Integer freeDailySeconds;
+
+    /** Above this many GB of videos the oldest files are removed. 0 = never. Null = never changed. */
+    private Integer storageLimitGb;
+
     public SiteSettings(Integer id, boolean videosOn, boolean signupsOn, boolean paymentsOn, String message) {
-        this(id, videosOn, signupsOn, paymentsOn, message, null, null);
+        this(id, videosOn, signupsOn, paymentsOn, message, null, null, null, null);
     }
 }

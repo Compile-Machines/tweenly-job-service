@@ -22,7 +22,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.ResourceAccessException;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -59,12 +58,7 @@ public class JobService {
         // Plan limits before any work: a rejected request costs nothing
         quotaService.checkRequest(request.getOwnerId(), request.getClientKey(), request.getFactor(), request.isViaApi());
 
-        MediaResponse media;
-        try {
-            media = mediaClient.getMedia(request.getSourceMediaId());
-        } catch (ResourceAccessException e) {
-            throw MediaClient.unavailable(e);
-        }
+        MediaResponse media = mediaClient.getMedia(request.getSourceMediaId());
         quotaService.checkVideo(request.getOwnerId(), request.getClientKey(),
                 media.getDurationMs() == null ? 0 : media.getDurationMs(), request.isViaApi());
 
@@ -80,7 +74,7 @@ public class JobService {
                 media.getWidth(), media.getHeight(), media.getFrameCount(), media.getDurationMs(),
                 media.getHasAudio(), media.getSizeBytes(), null,
                 plans.size(), 0, now, now, null, null, preprocess, request.getOwnerId(), request.getClientKey(),
-                request.isViaApi(), request.isViaApi() ? now.plus(API_VIDEO_LIFETIME) : null, null);
+                request.isViaApi(), request.isViaApi() ? now.plus(API_VIDEO_LIFETIME) : null, null, null, null);
         Job saved = jobRepository.save(job);
 
         List<JobChunk> chunks = new ArrayList<>();

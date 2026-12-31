@@ -80,6 +80,12 @@ public class Job {
     /** The owner deleted this API video. The row stays until expiresAt, so it still counts for the daily limit. */
     private Instant deletedAt;
 
+    /** The storage was almost full, so the uploaded original was removed (StorageCleaner). The result can still be there. */
+    private Instant sourceRemovedAt;
+
+    /** The same for the result. The job itself stays in the history. */
+    private Instant outputRemovedAt;
+
     public boolean isApi() {
         return Boolean.TRUE.equals(viaApi);
     }

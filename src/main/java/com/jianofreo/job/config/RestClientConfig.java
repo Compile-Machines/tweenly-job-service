@@ -10,11 +10,6 @@ import java.time.Duration;
 @Configuration
 public class RestClientConfig {
 
-    @Bean
-    public RestClient mediaRestClient(AppProperties props) {
-        return RestClient.builder().baseUrl(props.mediaServiceUrl()).build();
-    }
-
     /** Short timeouts: a slow or missing BFF must never slow the engine down. */
     @Bean
     public RestClient bffRestClient() {
