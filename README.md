@@ -25,7 +25,11 @@ It trusts whoever calls it, so only the BFF may reach it. Never open its port to
 
 ## A chunk
 
-`POST {ENGINE_URL}/internal/chunks` with the header `X-Engine-Key`. The answer is one JSON event per line: `progress`, then `done`, `error` or `cancelled`. Closing the connection stops the chunk. A chunk that fails is tried once more, then the job fails. While the engine restarts, job-service waits up to a minute for it.
+The gRPC call `Engine.RunChunk` at `ENGINE_GRPC_TARGET`, with the metadata `x-engine-key`. The answer is a stream: `progress`, then `done`, `error` or `cancelled`. Ending the call stops the chunk. A chunk that fails is tried once more, then the job fails. While the engine restarts, job-service waits up to a minute for it.
+
+## gRPC
+
+It calls the engine and media-service over gRPC. `src/main/proto` has copies of their contracts: change them in the service that owns them first, then copy them here. `mvn` makes the Java classes.
 
 ## Job lifecycle
 

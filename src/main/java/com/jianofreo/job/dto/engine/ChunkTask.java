@@ -5,7 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * One slice of a job, handed to the Python engine on its stdin (see interpolation-engine/app/run_chunk.py).
+ * One slice of a job, sent to the engine (see EngineRunner and src/main/proto/engine.proto).
  * The engine decodes frames [startFrame, startFrame + frameCount] from sourcePath. The extra +1 frame is the
  * first frame of the NEXT chunk, needed to make the in-betweens across the boundary (skipped when last=true).
  */
