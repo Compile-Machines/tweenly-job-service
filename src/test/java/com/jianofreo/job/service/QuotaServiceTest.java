@@ -196,6 +196,19 @@ class QuotaServiceTest {
     }
 
     @Test
+    void turningOffPaymentsLeavesPaidAccountsOnPro() {
+        Instant paidUntil = Instant.now().plusSeconds(3600);
+        account(4, paidUntil);
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, false, null)));
+        assertThatCode(() -> quota.checkRequest("u:4", null, 8, false)).doesNotThrowAnyException();
+        UsageResponse usage = quota.usage("u:4", null);
+        assertThat(usage.getPlan()).isEqualTo("pro");
+        assertThat(usage.getProUntil()).isEqualTo(paidUntil);
+        assertThat(usage.getBlocked()).isNull();
+        assertThat(usage.isPaymentsOn()).isFalse();
+    }
+
+    @Test
     void turningOffOnePlanLeavesTheOthersOn() {
         account(4, null);
         when(planSettings.findAll()).thenReturn(List.of(new PlanSettings("guest", false, 30, 10, 2, 1)));

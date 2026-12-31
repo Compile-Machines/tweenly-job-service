@@ -74,6 +74,8 @@ class BillingServiceTest {
     void nobodyPaysWhenPaymentsOrProAreOffOrTheyAreBanned() {
         when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, false, null)));
         assertConflict(() -> billing.submit(BODY), "payments are paused");
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, false, true, true, null)));
+        assertConflict(() -> billing.submit(BODY), "payments are paused");
         when(site.findById(1)).thenReturn(Optional.empty());
         when(plans.findAll()).thenReturn(List.of(new PlanSettings("pro", false, 1, 1, 2, 1)));
         assertConflict(() -> billing.submit(BODY), "payments are paused");
@@ -81,6 +83,14 @@ class BillingServiceTest {
         when(bans.existsById("u:4")).thenReturn(true);
         assertConflict(() -> billing.submit(BODY), "can't buy Pro");
         verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aPaymentSentBeforePaymentsWentOffCanStillBeApproved() {
+        existing(ProRequestStatus.PENDING);
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, false, null)));
+        billing.approve(1);
+        assertProFor(30);
     }
 
     @Test
