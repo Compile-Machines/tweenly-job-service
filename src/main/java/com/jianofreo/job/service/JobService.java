@@ -74,7 +74,7 @@ public class JobService {
                 media.getWidth(), media.getHeight(), media.getFrameCount(), media.getDurationMs(),
                 media.getHasAudio(), media.getSizeBytes(), null,
                 plans.size(), 0, now, now, null, null, preprocess, request.getOwnerId(), request.getClientKey(),
-                request.isViaApi(), request.isViaApi() ? now.plus(API_VIDEO_LIFETIME) : null, null);
+                request.isViaApi(), request.isViaApi() ? now.plus(API_VIDEO_LIFETIME) : null, null, null, null);
         Job saved = jobRepository.save(job);
 
         List<JobChunk> chunks = new ArrayList<>();

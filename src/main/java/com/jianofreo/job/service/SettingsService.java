@@ -15,6 +15,7 @@ import com.jianofreo.job.repository.AdminActionRepository;
 import com.jianofreo.job.repository.PlanSettingsRepository;
 import com.jianofreo.job.repository.SiteSettingsRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,11 +39,16 @@ public class SettingsService {
 
     /** Low on purpose: programs can use up a limit every day, people rarely do. */
     static final int DEFAULT_API_DAILY_SECONDS = 300;
+    static final int DEFAULT_FREE_DAILY_SECONDS = 3600;
 
     private final SiteSettingsRepository siteRepository;
     private final PlanSettingsRepository planRepository;
     private final AdminActionRepository actionRepository;
     private final PlanProperties defaults;
+
+    /** 0 (never remove anything) unless the server says otherwise. */
+    @Value("${app.storage-limit-gb:0}")
+    private int defaultStorageLimitGb;
 
     public ControlsResponse current() {
         SiteSettings site = siteRepository.findById(SiteSettings.ID).orElse(ALL_ON);
@@ -57,7 +63,9 @@ public class SettingsService {
         }
         return new ControlsResponse(site.isVideosOn(), site.isSignupsOn(), site.isPaymentsOn(), site.getMessage(), plans,
                 !Boolean.FALSE.equals(site.getApiOn()),
-                site.getApiDailySeconds() == null ? DEFAULT_API_DAILY_SECONDS : site.getApiDailySeconds());
+                site.getApiDailySeconds() == null ? DEFAULT_API_DAILY_SECONDS : site.getApiDailySeconds(),
+                site.getFreeDailySeconds() == null ? DEFAULT_FREE_DAILY_SECONDS : site.getFreeDailySeconds(),
+                site.getStorageLimitGb() == null ? defaultStorageLimitGb : site.getStorageLimitGb());
     }
 
     @Transactional
@@ -66,7 +74,10 @@ public class SettingsService {
         String message = request.message() == null || request.message().isBlank() ? null : request.message().trim();
         boolean apiOn = request.apiOn() == null ? before.apiOn() : request.apiOn();
         int apiDailySeconds = request.apiDailySeconds() == null ? before.apiDailySeconds() : request.apiDailySeconds();
-        siteRepository.save(new SiteSettings(SiteSettings.ID, request.videosOn(), request.signupsOn(), request.paymentsOn(), message, apiOn, apiDailySeconds));
+        int freeDailySeconds = request.freeDailySeconds() == null ? before.freeDailySeconds() : request.freeDailySeconds();
+        int storageLimitGb = request.storageLimitGb() == null ? before.storageLimitGb() : request.storageLimitGb();
+        siteRepository.save(new SiteSettings(SiteSettings.ID, request.videosOn(), request.signupsOn(), request.paymentsOn(), message,
+                apiOn, apiDailySeconds, freeDailySeconds, storageLimitGb));
 
         List<String> changes = new ArrayList<>();
         addSwitch(changes, "new videos", before.videosOn(), request.videosOn());
@@ -74,6 +85,8 @@ public class SettingsService {
         addSwitch(changes, "Pro payments", before.paymentsOn(), request.paymentsOn());
         addSwitch(changes, "the developer API", before.apiOn(), apiOn);
         addNumber(changes, "API seconds a day", before.apiDailySeconds(), apiDailySeconds);
+        addNumber(changes, "Seconds a day for all guests and free accounts", before.freeDailySeconds(), freeDailySeconds);
+        addNumber(changes, "Storage limit in GB", before.storageLimitGb(), storageLimitGb);
         if (!Objects.equals(before.message(), message)) {
             changes.add(message == null ? "Removed the message" : "Changed the message to \"" + message + "\"");
         }

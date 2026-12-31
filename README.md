@@ -50,6 +50,8 @@ stateDiagram-v2
 
 `QUEUED` only means "waiting for a free engine thread". Progress 0-95% is the chunks, the last 5% is the merge.
 
+All guests and free accounts together have one more daily limit, and above a storage limit (`STORAGE_LIMIT_GB`, 0 = none) the oldest files are removed. Both are changed on `/admin`.
+
 API videos are removed 24 hours after they were made. They keep counting for the daily limit, also when they are deleted earlier.
 
 ## Licence

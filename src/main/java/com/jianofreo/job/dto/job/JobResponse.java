@@ -46,4 +46,7 @@ public class JobResponse {
     private boolean viaApi;
     /** When this video is removed. Null = kept. */
     private Instant expiresAt;
+    /** Removed because the storage was almost full. */
+    private boolean sourceRemoved;
+    private boolean outputRemoved;
 }

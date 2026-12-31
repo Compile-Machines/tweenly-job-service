@@ -316,8 +316,46 @@ class QuotaServiceTest {
     @Test
     void theAdminCanSwitchTheApiOff() {
         account(4, Instant.now().plusSeconds(3600));
-        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, true, null, false, 60)));
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, true, null, false, 60, null, null)));
         assertRejected(() -> quota.checkRequest("u:4", null, 2, true), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "API is paused");
         assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void allGuestsAndFreeAccountsShareOneDailyTotal() {
+        account(4, null);
+        when(jobs.sumFreeDurationMsSince(any())).thenReturn(3_595_000L); // of 3600 s
+        when(jobs.oldestFreeSince(any())).thenReturn(Instant.now().minusSeconds(3600));
+        assertThatCode(() -> quota.checkRequest("g:abc", null, 2, false)).doesNotThrowAnyException();
+        assertThat(quota.usage("g:abc", null).getRemainingSeconds()).isEqualTo(5);
+        assertThat(quota.usage("u:4", null).getRemainingSeconds()).isEqualTo(5);
+        assertThatCode(() -> quota.checkVideo("u:4", null, 5_000, false)).doesNotThrowAnyException();
+        assertRejected(() -> quota.checkVideo("u:4", null, 6_000, false), HttpStatus.TOO_MANY_REQUESTS, QuotaService.QUOTA_EXCEEDED, "5 s of free video time");
+
+        when(jobs.sumFreeDurationMsSince(any())).thenReturn(3_600_000L);
+        assertRejected(() -> quota.checkRequest("g:abc", null, 2, false), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "used up for today");
+        assertThat(quota.usage("u:4", null).getBlocked().message()).contains("Pro has its own");
+
+        account(4, Instant.now().plusSeconds(3600)); // Pro is never affected
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
+        assertThatCode(() -> quota.checkVideo("u:4", null, 60_000, false)).doesNotThrowAnyException();
+        assertThat(quota.usage("u:4", null).getBlocked()).isNull();
+        assertThat(quota.usage("u:4", null).getRemainingSeconds()).isEqualTo(1800);
+    }
+
+    @Test
+    void aTotalOfZeroTurnsFreeVideosOff() {
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, true, null, true, 300, 0, 0)));
+        assertRejected(() -> quota.checkRequest("g:abc", null, 2, false), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "used up");
+    }
+
+    @Test
+    void nobodyCanUploadWhileTheStorageIsFull() {
+        account(4, Instant.now().plusSeconds(3600));
+        when(site.findById(1)).thenReturn(Optional.of(new SiteSettings(1, true, true, true, null, true, 300, 3600, 9)));
+        when(jobs.storedBytes()).thenReturn(9_400_000_000L); // a bit over: the cleaner makes room
+        assertThatCode(() -> quota.checkRequest("u:4", null, 2, false)).doesNotThrowAnyException();
+        when(jobs.storedBytes()).thenReturn(9_500_000_000L);
+        assertRejected(() -> quota.checkRequest("u:4", null, 2, false), HttpStatus.FORBIDDEN, QuotaService.PAUSED, "storage is full");
     }
 }

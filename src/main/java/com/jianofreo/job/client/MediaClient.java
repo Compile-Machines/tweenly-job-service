@@ -61,18 +61,21 @@ public class MediaClient {
         }
     }
 
-    /** Best effort: a missing file must never block deleting a job. */
-    public void deleteMediaQuietly(Integer mediaId) {
+    /** Best effort: a missing file must never block deleting a job. Returns whether the file is gone. */
+    public boolean deleteMediaQuietly(Integer mediaId) {
         if (mediaId == null) {
-            return;
+            return true;
         }
         try {
             stub().withDeadlineAfter(DELETE_SECONDS, TimeUnit.SECONDS)
                     .deleteMedia(DeleteMediaRequest.newBuilder().setId(mediaId).build());
+            return true;
         } catch (StatusRuntimeException e) {
-            if (e.getStatus().getCode() != Status.Code.NOT_FOUND) { // not found = already gone
-                log.warn("Could not delete media {}: {}", mediaId, e.getMessage());
+            if (e.getStatus().getCode() == Status.Code.NOT_FOUND) { // already gone
+                return true;
             }
+            log.warn("Could not delete media {}: {}", mediaId, e.getMessage());
+            return false;
         }
     }
 

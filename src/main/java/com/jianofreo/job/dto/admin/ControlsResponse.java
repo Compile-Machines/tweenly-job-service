@@ -12,11 +12,18 @@ import java.util.Map;
  * @param plans   by plan key: guest, free, pro
  * @param apiOn   the developer API, for Pro accounts only
  * @param apiDailySeconds how much of a Pro account's daily limit can be used through the API
+ * @param freeDailySeconds video time a day for all guests and free accounts together
+ * @param storageLimitGb   above this the oldest video files are removed, 0 = never
  */
 public record ControlsResponse(boolean videosOn, boolean signupsOn, boolean paymentsOn, String message,
-                               Map<String, PlanRule> plans, boolean apiOn, int apiDailySeconds) {
+                               Map<String, PlanRule> plans, boolean apiOn, int apiDailySeconds,
+                               int freeDailySeconds, int storageLimitGb) {
 
     public record PlanRule(boolean enabled, PlanLimits limits) {
+    }
+
+    public long storageLimitBytes() {
+        return storageLimitGb * 1_000_000_000L;
     }
 
     public PlanLimits limits(Plan plan) {

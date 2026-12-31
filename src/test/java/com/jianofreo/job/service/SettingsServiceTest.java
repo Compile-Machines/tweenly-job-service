@@ -99,10 +99,21 @@ class SettingsServiceTest {
     void theApiSettingsAreKeptWhenTheyAreNotSent() {
         assertThat(settings.current().apiOn()).isTrue();
         assertThat(settings.current().apiDailySeconds()).isEqualTo(300);
-        settings.saveSwitches(new SwitchesRequest(true, true, true, null, false, 600));
+        settings.saveSwitches(new SwitchesRequest(true, true, true, null, false, 600, null, null));
         assertThat(log).containsExactly("Turned off the developer API. API seconds a day from 300 to 600");
         ControlsResponse now = settings.saveSwitches(new SwitchesRequest(true, true, true, null));
         assertThat(now.apiOn()).isFalse();
         assertThat(now.apiDailySeconds()).isEqualTo(600);
+    }
+
+    @Test
+    void theFreeTotalAndTheStorageLimitAreSavedAndKept() {
+        assertThat(settings.current().freeDailySeconds()).isEqualTo(3600);
+        assertThat(settings.current().storageLimitGb()).isZero();
+        settings.saveSwitches(new SwitchesRequest(true, true, true, null, null, null, 0, 9));
+        assertThat(log).containsExactly("Seconds a day for all guests and free accounts from 3600 to 0. Storage limit in GB from 0 to 9");
+        ControlsResponse now = settings.saveSwitches(new SwitchesRequest(true, true, true, null)); // an older page doesn't send them
+        assertThat(now.freeDailySeconds()).isZero();
+        assertThat(now.storageLimitBytes()).isEqualTo(9_000_000_000L);
     }
 }

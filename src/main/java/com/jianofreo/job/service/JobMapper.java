@@ -23,7 +23,7 @@ final class JobMapper {
                 job.getDurationMs(), job.getHasAudio(), job.getSourceSizeBytes(), job.getOutputSizeBytes(),
                 job.getTotalChunks(), job.getCompletedChunks(),
                 job.getCreatedAt(), job.getUpdatedAt(), job.getStartedAt(), job.getFinishedAt(), job.getPreprocess(), job.getOwnerId(),
-                job.isApi(), job.getExpiresAt());
+                job.isApi(), job.getExpiresAt(), job.getSourceRemovedAt() != null, job.getOutputRemovedAt() != null);
     }
 
     static ChunkResponse toResponse(JobChunk chunk, int framesDone) {
